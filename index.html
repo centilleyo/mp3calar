@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MP3 Çalar 95</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#000080">
+<link rel="icon" href="icon-192.png">
+<meta name="claude:search" content="Windows 95 görünümlü MP3 oynatıcı. Telefondaki MP3 dosyaları eklenir, klasörlere ayrılır ve kalınan saniyeden devam edilir. A Winamp-like retro music player.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{background:#008080;color:#000;font:16px "MS Sans Serif",Tahoma,Arial,sans-serif;display:flex;flex-direction:column;user-select:none}
+.up,button{background:#c0c0c0;border:2px solid;border-color:#fff #000 #000 #fff;box-shadow:inset -1px -1px #808080,inset 1px 1px #dfdfdf}
+button{font:inherit;color:#000;min-height:44px;padding:4px 10px}
+button:active,button.on{border-color:#000 #fff #fff #000;box-shadow:inset 1px 1px #808080}
+.in{background:#fff;border:2px solid;border-color:#808080 #fff #fff #808080}
+main{flex:1;min-height:0;margin:6px;padding:3px;display:flex;flex-direction:column;gap:4px;width:calc(100% - 12px);max-width:600px;align-self:center}
+h1,h2{background:#000080;color:#fff;font-size:16px;padding:5px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row{display:flex;gap:4px}.row>*{flex:1}
+#list{flex:1;min-height:60px;overflow-y:auto;list-style:none}
+#list li{display:flex;align-items:stretch}
+#list li>button{border:0;box-shadow:none;background:none;text-align:left}
+#list .name{flex:1;min-width:0;overflow-wrap:anywhere}
+#list li.cur{background:#000080}#list li.cur button{color:#fff}
+#list .empty{padding:16px;line-height:1.5}
+#now{padding:6px;background:#000;color:#0f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#seek{width:100%;height:32px;accent-color:#000080}
+#time{display:flex;justify-content:space-between;font-size:14px;padding:0 2px}
+footer{background:#c0c0c0;border-top:2px solid #fff;padding:4px;display:flex;gap:4px;align-items:center}
+#start{font-weight:bold}
+#status{flex:1;min-width:0;font-size:13px;padding:6px;border:1px solid;border-color:#808080 #fff #fff #808080}
+#menu{position:fixed;left:4px;bottom:calc(56px + env(safe-area-inset-bottom,0px));width:260px;padding:3px;z-index:2}
+#menu button{display:block;width:100%;text-align:left;border:0;box-shadow:none}
+#menu button:active{background:#000080;color:#fff}
+hr{border:0;border-top:1px solid #808080;border-bottom:1px solid #fff;margin:4px 2px}
+#veil{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;z-index:3}
+#dlg{width:100%;max-width:340px;max-height:80%;overflow-y:auto;padding:3px}
+#dbody{padding:10px;display:flex;flex-direction:column;gap:8px}
+#dbody input{font:inherit;padding:8px;width:100%}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main class="up">
+ <h1 id="path">MP3 Çalar 95</h1>
+ <div class="row"><button id="back">⬆ Geri</button><button id="newf">📁 Yeni klasör</button><button id="add">🎵 MP3 ekle</button></div>
+ <ul id="list" class="in"></ul>
+ <div id="now" class="in">Şarkı seçilmedi</div>
+ <input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Şarkı konumu">
+ <div id="time"><span id="pos">0:00</span><span id="dur">0:00</span></div>
+ <div class="row"><button id="prev" aria-label="Önceki">⏮︎</button><button id="rew">−10 sn</button><button id="play" aria-label="Çal veya duraklat">▶︎</button><button id="fwd">+10 sn</button><button id="next" aria-label="Sonraki">⏭︎</button></div>
+</main>
+<footer><button id="start">🪟 Başlat</button><div id="status">Hazır</div></footer>
+<nav id="menu" class="up" hidden>
+ <button data-a="add">🎵 <u>M</u>P3 ekle…</button>
+ <button data-a="newf">📁 <u>Y</u>eni klasör…</button><hr>
+ <button data-a="shuffle" id="mshuf"></button>
+ <button data-a="repeat" id="mrep"></button><hr>
+ <button data-a="info">💾 <u>D</u>epolama bilgisi</button>
+</nav>
+<div id="veil" hidden><div id="dlg" class="up"><h2 id="dtitle"></h2><div id="dbody"></div></div></div>
+<input id="file" type="file" accept="audio/*,.mp3" multiple hidden>
+<audio id="au" preload="auto"></audio>
+<script>
+const $=id=>document.getElementById(id), au=$('au');
+let db, tracks=[], folders=[], view=0, cur=null, url=null, pending=null, dragging=false, lastSave=0;
+let st={id:null,t:0,shuffle:false,repeat:'all'};
+try{Object.assign(st,JSON.parse(localStorage.getItem('mp3state'))||{})}catch(e){}
+
+const say=t=>$('status').textContent=t;
+const uid=()=>Date.now()+Math.floor(Math.random()*1e6);
+const fmt=s=>isFinite(s)?Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'):'0:00';
+const byName=(a,b)=>a.name.localeCompare(b.name,'tr',{numeric:true});
+const inFolder=f=>tracks.filter(t=>t.folder===f).sort(byName);
+
+function save(){
+ if(cur&&pending===null){st.id=cur.id;st.t=au.currentTime}
+ try{localStorage.setItem('mp3state',JSON.stringify(st))}catch(e){}
+}
+function idb(store,method,arg){
+ return new Promise((ok,no)=>{
+  const tx=db.transaction(store,'readwrite'), r=tx.objectStore(store)[method](arg);
+  tx.oncomplete=()=>ok(r.result);
+  tx.onabort=tx.onerror=()=>no(tx.error);
+ });
+}
+
+function load(t,at,autoplay){
+ cur=t; pending=at||0;
+ if(url)URL.revokeObjectURL(url);
+ url=URL.createObjectURL(t.blob);
+ au.src=url;
+ $('now').textContent=t.name;
+ if(autoplay)start();
+ if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:t.name,artist:(folders.find(f=>f.id===t.folder)||{}).name||'MP3 Çalar 95'});
+ render();
+}
+function start(){au.play().catch(()=>say('Çalmak için ▶ düğmesine dokun'))}
+function toggle(){
+ if(!cur){const q=inFolder(view);if(q.length)load(q[0],0,true);return}
+ au.paused?start():au.pause();
+}
+function step(dir,auto){
+ if(!cur)return toggle();
+ const q=inFolder(cur.folder); let i=q.findIndex(t=>t.id===cur.id);
+ if(st.shuffle&&q.length>1){let j;do{j=Math.floor(Math.random()*q.length)}while(j===i);i=j}
+ else{
+  i+=dir;
+  if(auto&&st.repeat==='off'&&i>=q.length)return;
+  i=(i+q.length)%q.length;
+ }
+ load(q[i],0,true);
+}
+function seekTo(s){
+ if(!cur||!isFinite(au.duration))return;
+ au.currentTime=Math.max(0,Math.min(s,au.duration)); tick(); save();
+}
+function tick(){
+ if(!dragging){$('seek').value=au.currentTime;$('pos').textContent=fmt(au.currentTime)}
+ $('dur').textContent=fmt(au.duration);
+}
+function position(){
+ if('mediaSession' in navigator&&isFinite(au.duration))try{navigator.mediaSession.setPositionState({duration:au.duration,position:Math.min(au.currentTime,au.duration),playbackRate:au.playbackRate})}catch(e){}
+}
+au.onloadedmetadata=()=>{
+ $('seek').max=au.duration;
+ if(pending!==null){au.currentTime=pending<au.duration-1?pending:0;pending=null}
+ tick();position();
+};
+au.ontimeupdate=()=>{tick();if(Date.now()-lastSave>1000){lastSave=Date.now();save()}};
+au.onplay=au.onpause=()=>{
+ $('play').textContent=au.paused?'▶︎':'⏸︎';
+ if('mediaSession' in navigator)navigator.mediaSession.playbackState=au.paused?'paused':'playing';
+ save();position();
+};
+au.onseeked=position;
+au.onended=()=>{if(st.repeat==='one'){au.currentTime=0;start()}else step(1,true)};
+au.onerror=()=>{if(cur)say('Bu dosya açılamadı: '+cur.name)};
+addEventListener('pagehide',save);
+document.addEventListener('visibilitychange',save);
+
+if('mediaSession' in navigator){
+ const h={play:start,pause:()=>au.pause(),previoustrack:()=>step(-1),nexttrack:()=>step(1),
+  seekbackward:()=>seekTo(au.currentTime-10),seekforward:()=>seekTo(au.currentTime+10),seekto:d=>seekTo(d.seekTime)};
+ for(const k in h)try{navigator.mediaSession.setActionHandler(k,h[k])}catch(e){}
+}
+
+function el(tag,text,cls,fn){
+ const e=document.createElement(tag);
+ if(text)e.textContent=text;
+ if(cls)e.className=cls;
+ if(fn)e.onclick=fn;
+ return e;
+}
+function row(icon,name,open,more,active){
+ const li=el('li','',active?'cur':'');
+ li.append(el('button',icon+' '+name,'name',open));
+ const m=el('button','⋯','',more); m.setAttribute('aria-label',name+' seçenekleri');
+ li.append(m); $('list').append(li);
+}
+function render(){
+ const f=folders.find(x=>x.id===view);
+ $('path').textContent=f?'C:\\Müziğim\\'+f.name:'C:\\Müziğim';
+ $('back').disabled=!f;
+ $('list').textContent='';
+ if(!f)[...folders].sort(byName).forEach(d=>row('📁',d.name+' ('+inFolder(d.id).length+')',()=>{view=d.id;render()},()=>folderMenu(d)));
+ inFolder(view).forEach(t=>row('🎵',t.name,()=>load(t,0,true),()=>trackMenu(t),cur&&cur.id===t.id));
+ if(!$('list').children.length)$('list').append(el('li','Burası boş. “MP3 ekle” düğmesiyle telefonundan şarkı seç.','empty'));
+}
+
+const close=()=>$('veil').hidden=true;
+function dialog(title,nodes,buttons){
+ $('dtitle').textContent=title;
+ $('dbody').textContent='';
+ $('dbody').append(...nodes,...buttons.map(([label,fn])=>el('button',label,'',()=>{close();if(fn)fn()})));
+ $('veil').hidden=false;
+}
+function askName(title,value,done){
+ const i=el('input','','in'); i.value=value; i.maxLength=100; i.setAttribute('aria-label',title);
+ dialog(title,[i],[['Tamam',()=>{const v=i.value.trim();if(v)done(v)}],['İptal']]);
+ i.focus();
+}
+const fail=()=>say('Kaydedilemedi. Telefonda yer kalmamış olabilir.');
+async function put(store,obj){try{await idb(store,'put',obj);render()}catch(e){fail()}}
+
+function trackMenu(t){
+ dialog(t.name,[],[
+  ['Klasöre taşı…',()=>dialog('Nereye taşınsın?',[],[{id:0,name:'Ana klasör'},...folders].filter(d=>d.id!==t.folder).map(d=>[d.name,()=>{t.folder=d.id;put('tracks',t)}]).concat([['İptal']]))],
+  ['Yeniden adlandır…',()=>askName('Şarkının adı',t.name,v=>{t.name=v;if(cur===t)$('now').textContent=v;put('tracks',t)})],
+  ['Sil…',()=>dialog('Silinsin mi?',[el('p',t.name)],[['Evet, sil',()=>removeTrack(t)],['Hayır']])],
+  ['İptal']]);
+}
+async function removeTrack(t){
+ try{await idb('tracks','delete',t.id)}catch(e){return fail()}
+ tracks=tracks.filter(x=>x!==t);
+ if(cur===t){cur=null;au.pause();au.removeAttribute('src');au.load();$('now').textContent='Şarkı seçilmedi';$('seek').value=0;$('pos').textContent=$('dur').textContent='0:00';st.id=null;st.t=0;save()}
+ render();
+}
+function folderMenu(d){
+ dialog(d.name,[],[
+  ['Yeniden adlandır…',()=>askName('Klasörün adı',d.name,v=>{d.name=v;put('folders',d)})],
+  ['Klasörü sil…',()=>dialog('Klasör silinsin mi?',[el('p','İçindeki şarkılar silinmez, ana klasöre taşınır.')],[['Evet, sil',async()=>{
+   try{
+    for(const t of inFolder(d.id)){t.folder=0;await idb('tracks','put',t)}
+    await idb('folders','delete',d.id);
+    folders=folders.filter(x=>x!==d);render();
+   }catch(e){fail()}
+  }],['Hayır']])],
+  ['İptal']]);
+}
+
+const actions={
+ add:()=>$('file').click(),
+ newf:()=>askName('Yeni klasör','',v=>{const d={id:uid(),name:v};folders.push(d);view=0;put('folders',d)}),
+ shuffle:()=>{st.shuffle=!st.shuffle;labels();save()},
+ repeat:()=>{st.repeat={all:'one',one:'off',off:'all'}[st.repeat];labels();save()},
+ info:async()=>{
+  let text=tracks.length+' şarkı, '+(tracks.reduce((n,t)=>n+t.blob.size,0)/1048576).toFixed(1)+' MB.';
+  if(navigator.storage&&navigator.storage.persisted)text+=await navigator.storage.persisted()?' Kalıcı depolama açık.':' Chrome kalıcı depolama izni vermedi; yer azalırsa dosyalar silinebilir.';
+  dialog('Depolama',[el('p',text)],[['Tamam']]);
+ }
+};
+function labels(){
+ $('mshuf').textContent='🔀 Karıştır: '+(st.shuffle?'açık':'kapalı');
+ $('mrep').textContent='🔁 Tekrarla: '+{all:'klasör',one:'tek şarkı',off:'kapalı'}[st.repeat];
+}
+$('menu').onclick=e=>{const b=e.target.closest('button');if(b){$('menu').hidden=true;actions[b.dataset.a]()}};
+$('start').onclick=e=>{e.stopPropagation();$('menu').hidden=!$('menu').hidden};
+document.addEventListener('click',e=>{if(!$('menu').contains(e.target))$('menu').hidden=true});
+$('add').onclick=actions.add;
+$('newf').onclick=actions.newf;
+$('back').onclick=()=>{view=0;render()};
+$('play').onclick=toggle;
+$('prev').onclick=()=>step(-1);
+$('next').onclick=()=>step(1);
+$('rew').onclick=()=>seekTo(au.currentTime-10);
+$('fwd').onclick=()=>seekTo(au.currentTime+10);
+$('seek').oninput=()=>{dragging=true;$('pos').textContent=fmt(+$('seek').value)};
+$('seek').onchange=()=>{dragging=false;seekTo(+$('seek').value)};
+$('file').onchange=async e=>{
+ const files=[...e.target.files], folder=view; let n=0;
+ e.target.value='';
+ if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+ for(const f of files){
+  say('Ekleniyor '+(n+1)+'/'+files.length);
+  const t={id:uid(),name:f.name.replace(/\.mp3$/i,''),folder,blob:f};
+  try{await idb('tracks','put',t);t.blob=(await idb('tracks','get',t.id)).blob;tracks.push(t);n++}catch(err){break}
+ }
+ render();
+ say(n===files.length?n+' şarkı eklendi':n+' şarkı eklendi, kalanı kaydedilemedi');
+};
+
+labels();
+const req=indexedDB.open('mp3calar95',1);
+req.onupgradeneeded=()=>['tracks','folders'].forEach(s=>req.result.createObjectStore(s,{keyPath:'id'}));
+req.onerror=()=>say('Depolama açılamadı. Gizli sekme kullanma.');
+req.onsuccess=async()=>{
+ db=req.result;
+ try{
+  tracks=await idb('tracks','getAll'); folders=await idb('folders','getAll');
+  const t=tracks.find(x=>x.id===st.id);
+  if(t){view=t.folder;load(t,st.t,false);say('Kaldığın yer: '+fmt(st.t))}
+  render();
+ }catch(e){say('Şarkılar okunamadı. Sayfayı yenile.')}
+};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{if($('status').textContent==='Hazır')say('Çevrimdışı kullanıma hazır')}).catch(()=>say('Çevrimdışı mod kurulamadı'));
+</script>
+</body>
+</html>
